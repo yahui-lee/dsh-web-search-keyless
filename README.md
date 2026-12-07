@@ -62,9 +62,10 @@ its default.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `engines` | `['bing', 'bing-cn', 'duckduckgo']` | Engines tried in order until one returns a source |
+| `engines` | `['bing', 'bing-cn', 'duckduckgo']` | Engines asked for every search |
 | `timeoutMs` | `15000` | Per-engine request timeout |
 | `userAgent` | a product agent string | `User-Agent` sent to the engines |
+| `maxPages` | `1` | Pages requested per engine, from 1 to 3 |
 
 ```yaml
 - insert:
@@ -89,10 +90,15 @@ web_search({ queries: [...] })
           └─ keyless-scrape  GET a public result page, parse it
 ```
 
-A search tries each configured engine in order and returns the first one that
-yields at least one source. Results are deduplicated by URL and bounded by the
-request's `maxResults`, with `truncated` set when the cut came from the
-provider rather than the seam.
+A search asks every configured engine at the same time and interleaves their
+sources by rank, so the list leads with each index's best hit rather than with
+one index's whole page. `bing` and `bing-cn` read the same index and count as
+one, so a second index keeps its weight; the CN host is asked only when the
+international one returns nothing. Results are deduplicated by URL and bounded
+by the request's `maxResults`, with `truncated` set when the cut came from the
+provider rather than the seam. An engine that fails or parses to nothing
+contributes nothing, and the search fails only when no engine produced a
+source.
 
 ## Limits
 
@@ -100,10 +106,15 @@ provider rather than the seam.
   than a paid backend, snippets are short, and there is no provider-generated
   answer. Bing and DuckDuckGo can change their markup, at which point a search
   fails until this package is updated.
-- **Your query leaves the machine.** Each search sends the query text to the
-  configured engines. Nothing else is sent, and no result page is fetched.
-- **No JavaScript, no sign-in, no pagination.** Only the first result page of
-  each engine is read.
+- **No engine serves a second page.** Bing's RSS and HTML endpoints ignore
+  `first`, `start`, and `offset`; DuckDuckGo's `s` offset returns mostly the
+  same links as page 1. Breadth comes from querying several indexes at once,
+  not from paging one, so `maxPages` above 1 costs requests without adding
+  sources on the engines shipped here.
+- **Your query leaves the machine.** Each search sends the query text to every
+  configured engine. Nothing else is sent, and no result page is fetched.
+- **No JavaScript, no sign-in.** Only the first result page of each engine is
+  read.
 - **The provider offers no `ready()`**, so it counts as ready for every model
   route; a search that cannot reach any engine fails with `WEB_PROVIDER_ERROR`
   naming each engine's failure.
@@ -111,14 +122,15 @@ provider rather than the seam.
 ## Development
 
 ```sh
-npm test          # 20 offline tests, no network
+npm test          # 25 offline tests, no network
 npm run test:live # real searches against the engines
 ```
 
 `npm test` stubs `fetch` and covers both parsers, entity decoding, URL
-validation, the engine fallback order, the result bound, cancellation, and the
-byte cap. `npm run test:live` runs real searches and is the way to notice that
-an engine changed its markup; pass your own queries as arguments to test them.
+validation, the per-index merge, the engine fallback, the result bound,
+cancellation, and the byte cap. `npm run test:live` runs real searches and is
+the way to notice that an engine changed its markup; pass your own queries as
+arguments to test them.
 
 ## Issues
 

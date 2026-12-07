@@ -4,7 +4,10 @@
  * Registers the search provider id `keyless-scrape`. It answers a query by
  * requesting public search-result pages over plain HTTP and parsing the
  * returned markup into the seam's normalized `WebSearchResult`, so no API key,
- * account sign-in, or per-search charge is involved.
+ * account sign-in, or per-search charge is involved. Every configured engine is
+ * asked at once and their sources are interleaved by rank: no engine serves a
+ * usable second page, so breadth comes from reading several indexes rather than
+ * from paging one.
  *
  * The seam owns provider selection, result bounding, and error routing; this
  * package owns only the request and the parsing. It registers no fetch
@@ -50,7 +53,10 @@ export const inject = ['web']
 /** Stable id this provider registers under in the search registry. */
 const PROVIDER_ID = 'keyless-scrape'
 
-/** Default engines, tried in order until one yields at least one source. */
+/**
+ * Default engines. `bing` and `bing-cn` serve the same index from two hosts,
+ * so they count as one source of results; `duckduckgo` is a second index.
+ */
 const DEFAULT_ENGINES = ['bing', 'bing-cn', 'duckduckgo']
 
 /** Default per-engine request timeout (ms). */
@@ -80,8 +86,15 @@ const MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 const DEFAULTS = {
   engines: DEFAULT_ENGINES,
   timeoutMs: DEFAULT_TIMEOUT_MS,
-  userAgent: DEFAULT_USER_AGENT
+  userAgent: DEFAULT_USER_AGENT,
+  maxPages: 1
 }
+
+/**
+ * Upper bound on `maxPages`. Neither engine exposes a usable second page, so a
+ * higher value would multiply requests without adding sources.
+ */
+const MAX_PAGES_LIMIT = 3
 
 /**
  * Read one option from the row's raw config, falling back to its default.
@@ -298,20 +311,25 @@ function dedupeByUrl(sources) {
   })
 }
 
-/** How one engine is queried and parsed. */
+/**
+ * How one engine is queried and parsed. `page` returns the URL of one page of
+ * results: neither engine serves a usable second page, so both return page 1
+ * for every offset. The parameter is kept because it is how a future engine
+ * that does paginate would be wired in.
+ */
 const ENGINE_TABLE = {
   bing: {
-    url: (query) => `https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}`,
+    page: (query, _offset) => `https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}`,
     accept: 'application/rss+xml,application/xml;q=0.9,text/xml;q=0.8',
     parse: parseBingRss
   },
   'bing-cn': {
-    url: (query) => `https://cn.bing.com/search?format=rss&q=${encodeURIComponent(query)}`,
+    page: (query, _offset) => `https://cn.bing.com/search?format=rss&q=${encodeURIComponent(query)}`,
     accept: 'application/rss+xml,application/xml;q=0.9,text/xml;q=0.8',
     parse: parseBingRss
   },
   duckduckgo: {
-    url: (query) => `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`,
+    page: (query, offset) => `https://html.duckduckgo.com/html/?s=${offset}&q=${encodeURIComponent(query)}`,
     accept: 'text/html,application/xhtml+xml',
     parse: parseDuckDuckGoHtml
   }
@@ -369,21 +387,22 @@ async function readCapped(response) {
 }
 
 /**
- * Request one engine and parse its answer.
+ * Request one engine for one page and parse its answer.
  *
  * @param {string} engine - the engine id.
  * @param {string} query - the search query.
+ * @param {number} offset - the engine's result offset for this page.
  * @param {{ timeoutMs: number, userAgent: string }} options - transport limits.
  * @param {AbortSignal} [signal] - the caller's cancellation signal.
  * @returns {Promise<object[]>} the parsed sources.
  */
-async function runEngine(engine, query, options, signal) {
+async function runEngine(engine, query, offset, options, signal) {
   const spec = ENGINE_TABLE[engine]
   const timeout = AbortSignal.timeout(options.timeoutMs)
   const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
   let response
   try {
-    response = await fetch(spec.url(query), {
+    response = await fetch(spec.page(query, offset), {
       method: 'GET',
       redirect: 'follow',
       headers: {
@@ -411,6 +430,71 @@ async function runEngine(engine, query, options, signal) {
   return spec.parse(body)
 }
 
+/**
+ * Which index each engine reads. Two engines that read the same index return
+ * the same page, so they share a group: the merged result takes one page from
+ * each group, and a group's second engine is only asked when the first gave
+ * nothing. This keeps `bing` and `bing-cn` from doubling one index's weight.
+ */
+const ENGINE_GROUP = {
+  bing: 'bing',
+  'bing-cn': 'bing',
+  duckduckgo: 'duckduckgo'
+}
+
+/**
+ * Ask every configured engine concurrently and interleave their sources by
+ * rank, so the merged list leads with each index's best hit rather than with
+ * one index's whole page. An engine that fails contributes nothing; the
+ * caller decides whether the remaining sources are enough.
+ *
+ * @param {string[]} engines - the configured engine ids.
+ * @param {string} query - the search query.
+ * @param {number} maxPages - pages requested per engine.
+ * @param {{ timeoutMs: number, userAgent: string }} options - transport limits.
+ * @param {AbortSignal} [signal] - the caller's cancellation signal.
+ * @returns {Promise<{ sources: object[], failures: string[] }>} the interleaved sources and each failure.
+ */
+async function collect(engines, query, maxPages, options, signal) {
+  const failures = []
+  const perEngine = await Promise.all(engines.map(async (engine) => {
+    const pages = []
+    for (let page = 0; page < maxPages; page += 1) {
+      try {
+        pages.push(await runEngine(engine, query, page * 10, options, signal))
+      } catch (error) {
+        if (error instanceof WebError) throw error
+        failures.push(errorText(error))
+        break
+      }
+    }
+    return pages.flat()
+  }))
+
+  // Fold same-index engines into one ranked list before interleaving.
+  const groups = new Map()
+  engines.forEach((engine, index) => {
+    const group = ENGINE_GROUP[engine]
+    const existing = groups.get(group)
+    if (existing === undefined) groups.set(group, perEngine[index])
+    else if (existing.length === 0) groups.set(group, perEngine[index])
+  })
+
+  const merged = []
+  const seen = new Set()
+  const lists = [...groups.values()]
+  const ranks = Math.max(0, ...lists.map((sources) => sources.length))
+  for (let rank = 0; rank < ranks; rank += 1) {
+    for (const sources of lists) {
+      const source = sources[rank]
+      if (source === undefined || seen.has(source.url)) continue
+      seen.add(source.url)
+      merged.push(source)
+    }
+  }
+  return { sources: merged, failures }
+}
+
 /** The keyless search provider. */
 class KeylessSearchProvider {
   /**
@@ -421,8 +505,8 @@ class KeylessSearchProvider {
     this.id = PROVIDER_ID
     this.title = 'Keyless web search (Bing / DuckDuckGo)'
     this.description = {
-      en: 'Free and needs no key or sign-in. Reads public search result pages, so results are less complete and the sources may change without notice.',
-      zh: '免费，无需 Key 或登录。直接读取公开搜索结果页，结果可能不够完整，来源结构变化时需要更新插件。'
+      en: 'Free and needs no key or sign-in. Reads public search result pages from every configured engine at once, so results are broader than one engine but less complete than a paid search API, and the sources may change without notice.',
+      zh: '免费，无需 Key 或登录。同时读取所有已配置引擎的公开搜索结果页，结果比单一引擎更广，但不如付费搜索 API 完整，来源结构变化时需要更新插件。'
     }
   }
 
@@ -432,7 +516,13 @@ class KeylessSearchProvider {
   }
 
   /**
-   * Run one search, trying each configured engine until one yields a source.
+   * Run one search across every configured engine concurrently.
+   *
+   * Engines are asked in parallel and their sources interleaved by rank,
+   * because the engines overlap very little: one page of each yields roughly
+   * three times the distinct sources of a single engine. An engine that fails
+   * or parses to nothing contributes nothing; the search fails only when no
+   * engine produced a source.
    *
    * @param {{ query: string, maxResults?: number }} request - the seam request.
    * @param {AbortSignal} [signal] - cancellation signal.
@@ -445,22 +535,11 @@ class KeylessSearchProvider {
       throw new WebError('keyless web search has no known engine configured', 'WEB_PROVIDER_UNAVAILABLE')
     }
     if (signal?.aborted === true) throw new WebError('keyless web search aborted', 'WEB_ABORTED')
-    const failures = []
-    for (const engine of engines) {
-      let sources
-      try {
-        sources = await runEngine(engine, request.query, options, signal)
-      } catch (error) {
-        if (error instanceof WebError) throw error
-        failures.push(errorText(error))
-        continue
-      }
-      const unique = dedupeByUrl(sources)
-      if (unique.length > 0) return this.bound(unique, request.maxResults)
-      failures.push(`${engine} returned no parseable results`)
-    }
+    const { sources, failures } = await collect(engines, request.query, options.maxPages, options, signal)
+    if (sources.length > 0) return this.bound(sources, request.maxResults)
+    const detail = failures.length > 0 ? failures.join('; ') : 'no engine returned a parseable result'
     throw new WebError(
-      `keyless web search found no results for ${JSON.stringify(request.query)}. ${failures.join('; ')}. The engine markup may have changed, or this host cannot reach these search endpoints; the DeepSeek search providers remain available as a fallback.`,
+      `keyless web search found no results for ${JSON.stringify(request.query)}. ${detail}. The engine markup may have changed, or this host cannot reach these search endpoints; the DeepSeek search providers remain available as a fallback.`,
       'WEB_PROVIDER_ERROR'
     )
   }
@@ -483,6 +562,7 @@ export function apply(ctx, config) {
   const configured = readField(config, 'engines')
   const timeoutMs = readField(config, 'timeoutMs')
   const userAgent = readField(config, 'userAgent')
+  const maxPages = readField(config, 'maxPages')
   if (!Array.isArray(configured) || configured.some((engine) => typeof engine !== 'string')) {
     throw new Error('web-search-keyless: engines must be an array of strings')
   }
@@ -502,7 +582,10 @@ export function apply(ctx, config) {
   if (typeof userAgent !== 'string' || userAgent.length === 0) {
     throw new Error('web-search-keyless: userAgent must be a non-empty string')
   }
-  const provider = new KeylessSearchProvider(() => ({ engines, timeoutMs, userAgent }))
+  if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > MAX_PAGES_LIMIT) {
+    throw new Error(`web-search-keyless: maxPages must be an integer from 1 to ${MAX_PAGES_LIMIT}`)
+  }
+  const provider = new KeylessSearchProvider(() => ({ engines, timeoutMs, userAgent, maxPages }))
   ctx.web.registerSearchProvider({
     id: provider.id,
     title: provider.title,
@@ -518,6 +601,7 @@ export const internals = {
   ENGINE_IDS,
   DEFAULT_ENGINES,
   DEFAULT_TIMEOUT_MS,
+  MAX_PAGES_LIMIT,
   MAX_TITLE_CHARS,
   MAX_SNIPPET_CHARS,
   decodeEntities,

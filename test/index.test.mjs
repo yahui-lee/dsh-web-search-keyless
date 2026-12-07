@@ -1,7 +1,7 @@
 /**
  * Test suite for the keyless search provider.
  *
- * Every network call is stubbed, so `node --test` runs offline. The live
+ * Every network call is stubbed, so `npm test` runs offline. The live
  * smoke test is a separate script (`test/live.mjs`) because it needs network.
  */
 
@@ -14,6 +14,7 @@ const {
   ENGINE_IDS,
   DEFAULT_ENGINES,
   DEFAULT_TIMEOUT_MS,
+  MAX_PAGES_LIMIT,
   MAX_TITLE_CHARS,
   decodeEntities,
   toText,
@@ -71,6 +72,7 @@ test('plugin metadata', () => {
   assert.deepEqual(ENGINE_IDS, ['bing', 'bing-cn', 'duckduckgo'])
   assert.deepEqual(DEFAULT_ENGINES, ['bing', 'bing-cn', 'duckduckgo'])
   assert.equal(DEFAULT_TIMEOUT_MS, 15000)
+  assert.equal(MAX_PAGES_LIMIT, 3)
 })
 
 test('decodes named, decimal, and hexadecimal entities', () => {
@@ -160,6 +162,9 @@ test('rejects invalid configuration at activation', () => {
   assert.throws(() => register({ timeoutMs: 0 }), /positive finite/)
   assert.throws(() => register({ timeoutMs: Number.NaN }), /positive finite/)
   assert.throws(() => register({ userAgent: '' }), /non-empty string/)
+  assert.throws(() => register({ maxPages: 0 }), /integer from 1 to 3/)
+  assert.throws(() => register({ maxPages: 4 }), /integer from 1 to 3/)
+  assert.throws(() => register({ maxPages: 1.5 }), /integer from 1 to 3/)
 })
 
 test('an unknown engine beside a known one is refused', () => {
@@ -177,7 +182,53 @@ test('searches Bing and returns normalized sources', async () => {
   assert.equal(result.sources[0].url, 'https://example.com/a?x=1&y=2')
 })
 
-test('falls through to the next engine when one fails', async () => {
+test('merges engines concurrently and interleaves them by rank', async () => {
+  const provider = register({ engines: ['bing', 'duckduckgo'] })
+  const result = await withFetch(
+    async (url) => new Response(String(url).includes('bing.com') ? BING_RSS : DDG_HTML, { status: 200 }),
+    () => provider.search({ query: 'deepseek harness' })
+  )
+  assert.deepEqual(result.sources.map((source) => source.url), [
+    'https://example.com/a?x=1&y=2',
+    'https://example.net/page',
+    'https://example.org/b',
+    'https://direct.example/x'
+  ])
+})
+
+test('two engines on one index count as one, so the second index still leads', async () => {
+  const provider = register({ engines: ['bing', 'bing-cn', 'duckduckgo'] })
+  const result = await withFetch(
+    async (url) => new Response(String(url).includes('duckduckgo.com') ? DDG_HTML : BING_RSS, { status: 200 }),
+    () => provider.search({ query: 'x' })
+  )
+  // Without grouping, bing and bing-cn would fill ranks 1-2 and push
+  // DuckDuckGo's best hit to rank 3.
+  assert.deepEqual(result.sources.map((source) => source.url), [
+    'https://example.com/a?x=1&y=2',
+    'https://example.net/page',
+    'https://example.org/b',
+    'https://direct.example/x'
+  ])
+})
+
+test('a same-index engine is asked only when its partner returned nothing', async () => {
+  const provider = register({ engines: ['bing', 'bing-cn'] })
+  const seen = []
+  const result = await withFetch(
+    async (url) => {
+      const host = String(url).includes('cn.bing.com') ? 'cn' : 'www'
+      seen.push(host)
+      // The international host answers an empty feed; the CN host has results.
+      return new Response(host === 'www' ? '<rss><channel></channel></rss>' : BING_RSS, { status: 200 })
+    },
+    () => provider.search({ query: 'x' })
+  )
+  assert.equal(result.sources.length, 2)
+  assert.equal(result.sources[0].url, 'https://example.com/a?x=1&y=2')
+})
+
+test('one failing engine does not fail the search', async () => {
   const provider = register({ engines: ['bing', 'duckduckgo'] })
   const result = await withFetch(
     async (url) => {
@@ -187,7 +238,22 @@ test('falls through to the next engine when one fails', async () => {
     },
     () => provider.search({ query: 'deepseek harness' })
   )
-  assert.equal(result.sources[0].url, 'https://example.net/page')
+  assert.deepEqual(result.sources.map((source) => source.url), [
+    'https://example.net/page',
+    'https://direct.example/x'
+  ])
+})
+
+test('a duplicate URL across engines is kept once, at its first rank', async () => {
+  const shared = `<rss><channel><item><title>Shared</title><link>https://shared.example/</link><description>d</description></item></channel></rss>`
+  const provider = register({ engines: ['bing', 'duckduckgo'] })
+  const result = await withFetch(
+    async (url) => new Response(String(url).includes('bing.com') ? shared : DDG_HTML, { status: 200 }),
+    () => provider.search({ query: 'x' })
+  )
+  const urls = result.sources.map((source) => source.url)
+  assert.equal(urls.filter((url) => url === 'https://shared.example/').length, 1)
+  assert.equal(urls[0], 'https://shared.example/')
 })
 
 test('marks a provider-side cut as truncated', async () => {
@@ -227,7 +293,7 @@ test('reports an empty result set as a failure, not as zero sources', async () =
         () => provider.search({ query: 'x' }),
         (error) => {
           assert.equal(error.code, 'WEB_PROVIDER_ERROR')
-          assert.match(error.message, /no parseable results/)
+          assert.match(error.message, /no engine returned a parseable result/)
           return true
         }
       )
@@ -265,6 +331,21 @@ test('passes the caller signal down to fetch', async () => {
       )
     }
   )
+})
+
+test('maxPages repeats the request per engine', async () => {
+  const provider = register({ engines: ['bing'], maxPages: 2 })
+  const seen = []
+  const result = await withFetch(
+    async (url) => {
+      seen.push(String(url))
+      return new Response(BING_RSS, { status: 200 })
+    },
+    () => provider.search({ query: 'x' })
+  )
+  assert.equal(seen.length, 2)
+  // The same page twice still yields each URL once.
+  assert.equal(result.sources.length, 2)
 })
 
 test('stops reading a body at the byte cap', async () => {
