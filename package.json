@@ -12,6 +12,14 @@
   ],
   "license": "MIT",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yahui-lee/dsh-web-search-keyless.git"
+  },
+  "homepage": "https://github.com/yahui-lee/dsh-web-search-keyless#readme",
+  "bugs": {
+    "url": "https://github.com/yahui-lee/dsh-web-search-keyless/issues"
+  },
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
@@ -23,6 +31,7 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
+    "README.zh.md",
     "LICENSE"
   ],
   "dsh": {

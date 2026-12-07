@@ -10,10 +10,16 @@ DSH 官方组合里注册的搜索后端只有两个，都需要 DeepSeek 凭据
 
 ## 安装
 
-在 profile 目录下执行：
+需要 DeepSeek Harness `>=0.2.0 <0.3.0`，以及 Node.js 22 或更高版本。
 
 ```sh
-dsh plugin --profile <name> add github:<owner>/dsh-web-search-keyless
+dsh plugin --profile <name> add github:yahui-lee/dsh-web-search-keyless
+```
+
+如果希望安装结果不受后续推送影响，可以钉住某个提交：
+
+```sh
+dsh plugin --profile <name> add github:yahui-lee/dsh-web-search-keyless#<sha>
 ```
 
 或者安装本地目录：
@@ -22,7 +28,7 @@ dsh plugin --profile <name> add github:<owner>/dsh-web-search-keyless
 dsh plugin --profile <name> add ./dsh-web-search-keyless
 ```
 
-没有构建步骤，也没有需要放行的依赖：包内是纯 ESM JavaScript，运行时不 import 任何包。
+没有构建步骤，也没有需要放行的依赖：包内是纯 ESM JavaScript，运行时不 import 任何包，也没有 `prepare` 脚本。
 
 ## 启用
 
@@ -84,6 +90,10 @@ npm run test:live # 对真实引擎发起搜索
 ```
 
 `npm test` 会替换 `fetch`，覆盖两个解析器、实体解码、URL 校验、引擎回退顺序、结果上限、取消信号和字节上限。`npm run test:live` 发起真实搜索，用来发现某个引擎改了页面结构；可以把自己的查询词作为参数传进去。
+
+## 问题反馈
+
+如果搜索开始以 `WEB_PROVIDER_ERROR` 失败，多半是某个引擎改了页面结构。请到 <https://github.com/yahui-lee/dsh-web-search-keyless/issues> 提交 issue，并附上你用的查询词和失败信息——失败信息里列出了每个引擎的实际情况。
 
 ## 许可证
 

@@ -15,10 +15,16 @@ English | [中文](README.zh.md)
 
 ## Install
 
-From a profile directory:
+Requires DeepSeek Harness `>=0.2.0 <0.3.0` and Node.js 22 or newer.
 
 ```sh
-dsh plugin --profile <name> add github:<owner>/dsh-web-search-keyless
+dsh plugin --profile <name> add github:yahui-lee/dsh-web-search-keyless
+```
+
+Pin a commit when you want an install that a later push cannot change:
+
+```sh
+dsh plugin --profile <name> add github:yahui-lee/dsh-web-search-keyless#<sha>
 ```
 
 Or install a local checkout:
@@ -28,7 +34,7 @@ dsh plugin --profile <name> add ./dsh-web-search-keyless
 ```
 
 There is no build step and no dependency to allowlist: the package ships plain
-ESM JavaScript and imports nothing at runtime.
+ESM JavaScript, imports nothing at runtime, and declares no `prepare` script.
 
 ## Enable
 
@@ -108,6 +114,13 @@ npm run test:live # real searches against the engines
 validation, the engine fallback order, the result bound, cancellation, and the
 byte cap. `npm run test:live` runs real searches and is the way to notice that
 an engine changed its markup; pass your own queries as arguments to test them.
+
+## Issues
+
+When a search starts failing with `WEB_PROVIDER_ERROR`, an engine has most
+likely changed its markup. Open an issue at
+<https://github.com/yahui-lee/dsh-web-search-keyless/issues> with the query you
+used and the failure text, which names each engine's outcome.
 
 ## License
 

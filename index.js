@@ -61,7 +61,7 @@ const DEFAULT_TIMEOUT_MS = 15000
  * these endpoints answer unauthenticated clients, and pretending to be a
  * browser would make a block look like an outage.
  */
-const DEFAULT_USER_AGENT = 'dsh-web-search-keyless/1.0 (+https://github.com/deepseek-ai/deepseek-harness)'
+const DEFAULT_USER_AGENT = 'dsh-web-search-keyless/1.0 (+https://github.com/yahui-lee/dsh-web-search-keyless)'
 
 /** Cap on one source's display excerpt, in characters. */
 const MAX_SNIPPET_CHARS = 400
