@@ -17,20 +17,25 @@ English | [中文](README.zh.md)
 
 Requires DeepSeek Harness `>=0.2.0 <0.3.0` and Node.js 22 or newer.
 
+`<profile>` is the profile you actually run: `desktop` for the Desktop client,
+`web` for the browser interface. A plugin is installed into one profile only, so
+installing into the wrong one leaves the plugin absent from the interface you
+use. Installing into both means running the command twice.
+
 ```sh
-dsh plugin --profile <name> add github:yahui-lee/dsh-web-search-keyless
+dsh plugin --profile <profile> add github:yahui-lee/dsh-web-search-keyless
 ```
 
 Pin a commit when you want an install that a later push cannot change:
 
 ```sh
-dsh plugin --profile <name> add github:yahui-lee/dsh-web-search-keyless#<sha>
+dsh plugin --profile <profile> add github:yahui-lee/dsh-web-search-keyless#<sha>
 ```
 
 Or install a local checkout:
 
 ```sh
-dsh plugin --profile <name> add ./dsh-web-search-keyless
+dsh plugin --profile <profile> add ./dsh-web-search-keyless
 ```
 
 There is no build step and no dependency to allowlist: the package ships plain

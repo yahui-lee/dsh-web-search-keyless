@@ -12,20 +12,22 @@ DSH 官方组合里注册的搜索后端只有两个，都需要 DeepSeek 凭据
 
 需要 DeepSeek Harness `>=0.2.0 <0.3.0`，以及 Node.js 22 或更高版本。
 
+`<profile>` 要填你实际使用的 profile：Desktop 客户端是 `desktop`，浏览器界面是 `web`。插件只装进一个 profile，装错了在你用的界面里就看不到它；两边都要用，就把命令执行两次。
+
 ```sh
-dsh plugin --profile <name> add github:yahui-lee/dsh-web-search-keyless
+dsh plugin --profile <profile> add github:yahui-lee/dsh-web-search-keyless
 ```
 
 如果希望安装结果不受后续推送影响，可以钉住某个提交：
 
 ```sh
-dsh plugin --profile <name> add github:yahui-lee/dsh-web-search-keyless#<sha>
+dsh plugin --profile <profile> add github:yahui-lee/dsh-web-search-keyless#<sha>
 ```
 
 或者安装本地目录：
 
 ```sh
-dsh plugin --profile <name> add ./dsh-web-search-keyless
+dsh plugin --profile <profile> add ./dsh-web-search-keyless
 ```
 
 没有构建步骤，也没有需要放行的依赖：包内是纯 ESM JavaScript，运行时不 import 任何包，也没有 `prepare` 脚本。
