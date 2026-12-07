@@ -1,0 +1,41 @@
+{
+  "name": "dsh-web-search-keyless",
+  "version": "1.0.0",
+  "description": "Keyless web search provider for DeepSeek Harness: reads public Bing and DuckDuckGo result pages instead of a paid search API.",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "plugin",
+    "web-search",
+    "bing",
+    "duckduckgo"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.0 <0.3.0"
+  },
+  "scripts": {
+    "test": "node --test --test-isolation=none test/index.test.mjs",
+    "test:live": "node test/live.mjs"
+  }
+}

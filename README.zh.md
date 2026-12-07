@@ -1,0 +1,90 @@
+# dsh-web-search-keyless
+
+为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 提供一个**免密钥的网页搜索后端**。
+
+DSH 官方组合里注册的搜索后端只有两个，都需要 DeepSeek 凭据：`deepseek-official`（Messages 搜索）和 `deepseek-search-api`（`/v1/tools/search`，按次计费）。本插件注册第三个后端 `keyless-scrape`：用普通 HTTP 请求读取 Bing 和 DuckDuckGo 的公开结果页，并解析成 web 能力层的标准结果结构。不需要 API Key，不需要登录，也不产生按次费用。
+
+它**不注册抓取后端**，所以 `web_fetch` 不受影响。
+
+[English](README.md) | 中文
+
+## 安装
+
+在 profile 目录下执行：
+
+```sh
+dsh plugin --profile <name> add github:<owner>/dsh-web-search-keyless
+```
+
+或者安装本地目录：
+
+```sh
+dsh plugin --profile <name> add ./dsh-web-search-keyless
+```
+
+没有构建步骤，也没有需要放行的依赖：包内是纯 ESM JavaScript，运行时不 import 任何包。
+
+## 启用
+
+1. 打开 **插件 > 内置插件设置 > 网页搜索与抓取**。
+2. 在 **搜索** 中选择 **Keyless web search (Bing / DuckDuckGo)**。
+
+也可以在 profile 的 `cordis.patch.yml` 里直接钉住：
+
+```yaml
+- id: web
+  config:
+    searchProvider: keyless-scrape
+```
+
+## 配置
+
+插件不导出 `Config` schema，所以下面这些字段要写在插件行的 `config` 里，不会出现在设置表单中。缺省时取默认值。
+
+| 字段 | 默认值 | 含义 |
+|---|---|---|
+| `engines` | `['bing', 'bing-cn', 'duckduckgo']` | 依次尝试的引擎，直到某个返回结果 |
+| `timeoutMs` | `15000` | 单个引擎的请求超时 |
+| `userAgent` | 产品标识字符串 | 发给引擎的 `User-Agent` |
+
+```yaml
+- insert:
+    - id: web-search-keyless
+      name: 'dsh-web-search-keyless'
+      config:
+        engines: ['bing-cn', 'duckduckgo']
+        timeoutMs: 8000
+```
+
+## 工作方式
+
+`dsh-tool-web` 从不直接接触后端。它调用 `ctx.web.search()`，由 `ctx.web` 在调用时选择提供者：已钉住的 `searchProvider` 优先，其次是该请求模型路由偏好的提供者，最后是唯一可用的提供者。本插件就是往这个注册表里多加一个候选：
+
+```text
+web_search({ queries: [...] })
+  └─ dsh-tool-web          校验参数、并发扇出、合并、格式化
+      └─ ctx.web.search()  选择提供者、强制 maxResults
+          └─ keyless-scrape  GET 公开结果页并解析
+```
+
+一次搜索会按顺序尝试配置的每个引擎，返回第一个至少解析出一条结果的引擎的结果。结果按 URL 去重，并按请求的 `maxResults` 截断；如果截断发生在本插件内部，`truncated` 会被置为 true。
+
+## 局限
+
+- **它读取的是公开结果页，不是搜索 API。** 结果不如付费后端完整，摘要较短，也没有提供者生成的答案。Bing 和 DuckDuckGo 改了页面结构后，搜索会失败，需要更新本插件。
+- **查询词会离开本机。** 每次搜索都会把查询词发给配置的引擎。除此之外不发送任何内容，也不会抓取结果页。
+- **不支持 JavaScript、不支持登录、不翻页。** 每个引擎只读取第一页结果。
+- **本提供者没有 `ready()`**，所以对所有模型路由都算就绪；当所有引擎都连不上时，搜索以 `WEB_PROVIDER_ERROR` 失败，并列出每个引擎的失败原因。
+
+## 开发
+
+```sh
+npm test          # 20 个离线测试，不联网
+npm run test:live # 对真实引擎发起搜索
+```
+
+`npm test` 会替换 `fetch`，覆盖两个解析器、实体解码、URL 校验、引擎回退顺序、结果上限、取消信号和字节上限。`npm run test:live` 发起真实搜索，用来发现某个引擎改了页面结构；可以把自己的查询词作为参数传进去。
+
+## 许可证
+
+MIT

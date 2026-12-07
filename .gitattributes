@@ -1,0 +1,8 @@
+# Normalize text files so a Windows checkout does not churn every line.
+* text=auto eol=lf
+*.svg text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.md text eol=lf

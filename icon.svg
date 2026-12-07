@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <circle cx="16" cy="16" r="8.5" stroke="url(#keyless_search_lens)" stroke-width="3"/>
+  <path d="M22.5 22.5L29 29" stroke="url(#keyless_search_handle)" stroke-width="3.2" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="keyless_search_lens" x1="7.5" y1="7.5" x2="24.5" y2="24.5" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#69B9FF"/>
+      <stop offset="1" stop-color="#324DE2"/>
+    </linearGradient>
+    <linearGradient id="keyless_search_handle" x1="22.5" y1="22.5" x2="29" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#45E7A4"/>
+      <stop offset="1" stop-color="#05909D"/>
+    </linearGradient>
+  </defs>
+</svg>
