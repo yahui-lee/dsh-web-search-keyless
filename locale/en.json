@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Keyless web search",
-    "description": "Adds a free web search backend that needs no API key or sign-in. Enable it, then choose \"Keyless web search (Bing / DuckDuckGo)\" under Plugins > Built-in plugin settings > Web search and fetch > Search. It reads public Bing and DuckDuckGo result pages from every configured engine at once and merges them, so results are broader than one engine but less complete than a paid search API, and may break when those pages change. Each search sends your query text to those services and makes no other request. Its options (engines, timeoutMs, userAgent, maxPages) are set in the plugin row's config, not in this form. Turning it off leaves web_search on the DeepSeek search providers; web_fetch is unaffected."
+    "description": "Adds a free web search backend that needs no API key or sign-in. Enable it, then choose \"Keyless web search (Bing / DuckDuckGo)\" under Plugins > Built-in plugin settings > Web search and fetch > Search. It reads public Bing and DuckDuckGo result pages from every configured index at once and merges them, so results are broader than one engine but less complete than a paid search API, and may break when those pages change. Each search sends your query text to those services and makes no other request. Its options (engines, timeoutMs, userAgent, maxPages) are set in the plugin row's config, not in this form. Turning it off leaves web_search on the DeepSeek search providers; web_fetch is unaffected."
   }
 }

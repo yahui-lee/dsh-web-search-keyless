@@ -229,6 +229,51 @@ test('a same-index engine is asked only when its partner returned nothing', asyn
   )
   assert.equal(result.sources.length, 2)
   assert.equal(result.sources[0].url, 'https://example.com/a?x=1&y=2')
+  assert.deepEqual(seen, ['www', 'cn'])
+})
+
+test('a same-index engine is not asked at all when its partner answered', async () => {
+  const provider = register({ engines: ['bing', 'bing-cn'] })
+  const seen = []
+  const result = await withFetch(
+    async (url) => {
+      seen.push(String(url).includes('cn.bing.com') ? 'cn' : 'www')
+      return new Response(BING_RSS, { status: 200 })
+    },
+    () => provider.search({ query: 'x' })
+  )
+  assert.equal(result.sources.length, 2)
+  assert.deepEqual(seen, ['www'])
+})
+
+test('an empty response body is retried once', async () => {
+  const provider = register({ engines: ['bing'] })
+  let calls = 0
+  const result = await withFetch(
+    async () => {
+      calls += 1
+      // Bing intermittently answers 200 with no body at all.
+      return new Response(calls === 1 ? '' : BING_RSS, { status: 200 })
+    },
+    () => provider.search({ query: 'x' })
+  )
+  assert.equal(calls, 2)
+  assert.equal(result.sources.length, 2)
+})
+
+test('a body that stays empty is parsed once, not retried', async () => {
+  const provider = register({ engines: ['bing'] })
+  let calls = 0
+  await withFetch(
+    async () => {
+      calls += 1
+      return new Response('', { status: 200 })
+    },
+    async () => {
+      await assert.rejects(() => provider.search({ query: 'x' }), /no engine returned a parseable result/)
+    }
+  )
+  assert.equal(calls, 2)
 })
 
 test('one failing engine does not fail the search', async () => {

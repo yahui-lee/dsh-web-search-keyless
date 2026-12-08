@@ -4,7 +4,7 @@
  * Registers the search provider id `keyless-scrape`. It answers a query by
  * requesting public search-result pages over plain HTTP and parsing the
  * returned markup into the seam's normalized `WebSearchResult`, so no API key,
- * account sign-in, or per-search charge is involved. Every configured engine is
+ * account sign-in, or per-search charge is involved. Every configured index is
  * asked at once and their sources are interleaved by rank: no engine serves a
  * usable second page, so breadth comes from reading several indexes rather than
  * from paging one.
@@ -54,8 +54,9 @@ export const inject = ['web']
 const PROVIDER_ID = 'keyless-scrape'
 
 /**
- * Default engines. `bing` and `bing-cn` serve the same index from two hosts,
- * so they count as one source of results; `duckduckgo` is a second index.
+ * Default engines. `bing` and `bing-cn` serve the same index from two hosts, so
+ * they count as one source of results and the CN host is only asked when the
+ * international one answers nothing; `duckduckgo` is a second index.
  */
 const DEFAULT_ENGINES = ['bing', 'bing-cn', 'duckduckgo']
 
@@ -299,6 +300,9 @@ function parseDuckDuckGoHtml(body) {
 /**
  * Drop repeated URLs, keeping the first occurrence so provider order survives.
  *
+ * `collect` deduplicates while interleaving, so this is exported for the test
+ * suite rather than used on the search path.
+ *
  * @param {object[]} sources - the parsed sources.
  * @returns {object[]} the deduplicated sources.
  */
@@ -389,6 +393,11 @@ async function readCapped(response) {
 /**
  * Request one engine for one page and parse its answer.
  *
+ * An engine that answers `200` with an empty body is retried once: Bing does
+ * this intermittently, and the retry recovers it. A genuinely empty result set
+ * still carries its document skeleton, so this cannot double a request that
+ * legitimately found nothing.
+ *
  * @param {string} engine - the engine id.
  * @param {string} query - the search query.
  * @param {number} offset - the engine's result offset for this page.
@@ -397,6 +406,23 @@ async function readCapped(response) {
  * @returns {Promise<object[]>} the parsed sources.
  */
 async function runEngine(engine, query, offset, options, signal) {
+  for (let attempt = 0; ; attempt += 1) {
+    const body = await requestEngine(engine, query, offset, options, signal)
+    if (body.length > 0 || attempt > 0) return ENGINE_TABLE[engine].parse(body)
+  }
+}
+
+/**
+ * Send one request to an engine and return its body.
+ *
+ * @param {string} engine - the engine id.
+ * @param {string} query - the search query.
+ * @param {number} offset - the engine's result offset for this page.
+ * @param {{ timeoutMs: number, userAgent: string }} options - transport limits.
+ * @param {AbortSignal} [signal] - the caller's cancellation signal.
+ * @returns {Promise<string>} the response body, possibly empty.
+ */
+async function requestEngine(engine, query, offset, options, signal) {
   const spec = ENGINE_TABLE[engine]
   const timeout = AbortSignal.timeout(options.timeoutMs)
   const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout])
@@ -420,14 +446,12 @@ async function runEngine(engine, query, offset, options, signal) {
     await response.body?.cancel()
     throw new EngineFailure(`${engine} answered HTTP ${response.status}`)
   }
-  let body
   try {
-    body = await readCapped(response)
+    return await readCapped(response)
   } catch (error) {
     if (signal?.aborted === true) throw new WebError('keyless web search aborted', 'WEB_ABORTED', { cause: error })
     throw new EngineFailure(`${engine} response could not be read: ${errorText(error)}`)
   }
-  return spec.parse(body)
 }
 
 /**
@@ -443,10 +467,37 @@ const ENGINE_GROUP = {
 }
 
 /**
- * Ask every configured engine concurrently and interleave their sources by
- * rank, so the merged list leads with each index's best hit rather than with
- * one index's whole page. An engine that fails contributes nothing; the
- * caller decides whether the remaining sources are enough.
+ * Ask one engine for its pages, stopping at the first failure.
+ *
+ * @param {string} engine - the engine id.
+ * @param {string} query - the search query.
+ * @param {number} maxPages - pages requested.
+ * @param {{ timeoutMs: number, userAgent: string }} options - transport limits.
+ * @param {AbortSignal} [signal] - the caller's cancellation signal.
+ * @param {string[]} failures - collector for failure descriptions.
+ * @returns {Promise<object[]>} the engine's sources.
+ */
+async function pagesOf(engine, query, maxPages, options, signal, failures) {
+  const pages = []
+  for (let page = 0; page < maxPages; page += 1) {
+    try {
+      pages.push(await runEngine(engine, query, page * 10, options, signal))
+    } catch (error) {
+      if (error instanceof WebError) throw error
+      failures.push(errorText(error))
+      break
+    }
+  }
+  return pages.flat()
+}
+
+/**
+ * Ask every index concurrently and interleave the sources by rank, so the
+ * merged list leads with each index's best hit rather than with one index's
+ * whole page. Engines reading one index are asked in order and stop at the
+ * first that yields a source, so a group's fallback host costs nothing while
+ * the primary answers. An engine that fails contributes nothing; the caller
+ * decides whether the remaining sources are enough.
  *
  * @param {string[]} engines - the configured engine ids.
  * @param {string} query - the search query.
@@ -457,32 +508,24 @@ const ENGINE_GROUP = {
  */
 async function collect(engines, query, maxPages, options, signal) {
   const failures = []
-  const perEngine = await Promise.all(engines.map(async (engine) => {
-    const pages = []
-    for (let page = 0; page < maxPages; page += 1) {
-      try {
-        pages.push(await runEngine(engine, query, page * 10, options, signal))
-      } catch (error) {
-        if (error instanceof WebError) throw error
-        failures.push(errorText(error))
-        break
-      }
-    }
-    return pages.flat()
-  }))
-
-  // Fold same-index engines into one ranked list before interleaving.
-  const groups = new Map()
-  engines.forEach((engine, index) => {
+  const byGroup = new Map()
+  for (const engine of engines) {
     const group = ENGINE_GROUP[engine]
-    const existing = groups.get(group)
-    if (existing === undefined) groups.set(group, perEngine[index])
-    else if (existing.length === 0) groups.set(group, perEngine[index])
-  })
+    const list = byGroup.get(group)
+    if (list === undefined) byGroup.set(group, [engine])
+    else list.push(engine)
+  }
+
+  const lists = await Promise.all([...byGroup.values()].map(async (group) => {
+    for (const engine of group) {
+      const sources = await pagesOf(engine, query, maxPages, options, signal, failures)
+      if (sources.length > 0) return sources
+    }
+    return []
+  }))
 
   const merged = []
   const seen = new Set()
-  const lists = [...groups.values()]
   const ranks = Math.max(0, ...lists.map((sources) => sources.length))
   for (let rank = 0; rank < ranks; rank += 1) {
     for (const sources of lists) {
@@ -505,8 +548,8 @@ class KeylessSearchProvider {
     this.id = PROVIDER_ID
     this.title = 'Keyless web search (Bing / DuckDuckGo)'
     this.description = {
-      en: 'Free and needs no key or sign-in. Reads public search result pages from every configured engine at once, so results are broader than one engine but less complete than a paid search API, and the sources may change without notice.',
-      zh: '免费，无需 Key 或登录。同时读取所有已配置引擎的公开搜索结果页，结果比单一引擎更广，但不如付费搜索 API 完整，来源结构变化时需要更新插件。'
+      en: 'Free and needs no key or sign-in. Reads public search result pages from every configured index at once, so results are broader than one engine but less complete than a paid search API, and the sources may change without notice.',
+      zh: '免费，无需 Key 或登录。同时读取所有已配置索引的公开搜索结果页，结果比单一引擎更广，但不如付费搜索 API 完整，来源结构变化时需要更新插件。'
     }
   }
 
@@ -516,12 +559,12 @@ class KeylessSearchProvider {
   }
 
   /**
-   * Run one search across every configured engine concurrently.
+   * Run one search across every configured index concurrently.
    *
-   * Engines are asked in parallel and their sources interleaved by rank,
-   * because the engines overlap very little: one page of each yields roughly
-   * three times the distinct sources of a single engine. An engine that fails
-   * or parses to nothing contributes nothing; the search fails only when no
+   * The indexes are asked in parallel and their sources interleaved by rank,
+   * because they overlap very little: one page of each yields roughly three
+   * times the distinct sources of a single engine. An engine that fails or
+   * parses to nothing contributes nothing; the search fails only when no
    * engine produced a source.
    *
    * @param {{ query: string, maxResults?: number }} request - the seam request.

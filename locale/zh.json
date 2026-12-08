@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "免密钥网页搜索",
-    "description": "提供一个免费的网页搜索后端，无需 API Key 或登录。启用后，在「插件 > 内置插件设置 > 网页搜索与抓取 > 搜索」中选择「Keyless web search (Bing / DuckDuckGo)」即可使用。它同时读取所有已配置引擎的 Bing 和 DuckDuckGo 公开结果页并合并，因此结果比单一引擎更广，但不如付费搜索 API 完整，且页面结构变化时可能失效。每次搜索只会把查询词发送给这些服务，不产生其他请求。它的选项（engines、timeoutMs、userAgent、maxPages）需写在插件行的 config 里，不在本表单中。关闭后 web_search 回到 DeepSeek 搜索后端；web_fetch 不受影响。"
+    "description": "提供一个免费的网页搜索后端，无需 API Key 或登录。启用后，在「插件 > 内置插件设置 > 网页搜索与抓取 > 搜索」中选择「Keyless web search (Bing / DuckDuckGo)」即可使用。它同时读取所有已配置索引的 Bing 和 DuckDuckGo 公开结果页并合并，因此结果比单一引擎更广，但不如付费搜索 API 完整，且页面结构变化时可能失效。每次搜索只会把查询词发送给这些服务，不产生其他请求。它的选项（engines、timeoutMs、userAgent、maxPages）需写在插件行的 config 里，不在本表单中。关闭后 web_search 回到 DeepSeek 搜索后端；web_fetch 不受影响。"
   }
 }

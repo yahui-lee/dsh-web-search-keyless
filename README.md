@@ -90,15 +90,17 @@ web_search({ queries: [...] })
           └─ keyless-scrape  GET a public result page, parse it
 ```
 
-A search asks every configured engine at the same time and interleaves their
+A search asks every configured index at the same time and interleaves their
 sources by rank, so the list leads with each index's best hit rather than with
 one index's whole page. `bing` and `bing-cn` read the same index and count as
 one, so a second index keeps its weight; the CN host is asked only when the
-international one returns nothing. Results are deduplicated by URL and bounded
-by the request's `maxResults`, with `truncated` set when the cut came from the
-provider rather than the seam. An engine that fails or parses to nothing
-contributes nothing, and the search fails only when no engine produced a
-source.
+international one returns nothing, so a healthy primary host costs no extra
+request. An engine that answers `200` with an empty body is retried once, which
+recovers Bing's intermittent empty answers. Results are deduplicated by URL and
+bounded by the request's `maxResults`, with `truncated` set when the cut came
+from the provider rather than the seam. An engine that fails or parses to
+nothing contributes nothing, and the search fails only when no engine produced
+a source.
 
 ## Limits
 
@@ -122,7 +124,7 @@ source.
 ## Development
 
 ```sh
-npm test          # 25 offline tests, no network
+npm test          # 28 offline tests, no network
 npm run test:live # real searches against the engines
 ```
 
