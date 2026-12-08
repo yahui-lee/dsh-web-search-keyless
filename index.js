@@ -55,10 +55,15 @@ const PROVIDER_ID = 'keyless-scrape'
 
 /**
  * Default engines. `bing` and `bing-cn` serve the same index from two hosts, so
- * they count as one source of results and the CN host is only asked when the
- * international one answers nothing; `duckduckgo` is a second index.
+ * they count as one source of results; `duckduckgo` is a second index.
+ *
+ * The CN host leads because it answers from both mainland and overseas
+ * networks, while the international host is unreachable from mainland China:
+ * asking it first would cost a full request timeout on every search there.
+ * The international host remains the fallback for a network that can reach it
+ * but not the CN one.
  */
-const DEFAULT_ENGINES = ['bing', 'bing-cn', 'duckduckgo']
+const DEFAULT_ENGINES = ['bing-cn', 'bing', 'duckduckgo']
 
 /** Default per-engine request timeout (ms). */
 const DEFAULT_TIMEOUT_MS = 15000

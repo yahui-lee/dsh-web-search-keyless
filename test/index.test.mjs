@@ -73,7 +73,9 @@ function hostResponder(host, payload) {
 test('plugin metadata', () => {
   assert.equal(PROVIDER_ID, 'keyless-scrape')
   assert.deepEqual(ENGINE_IDS, ['bing', 'bing-cn', 'duckduckgo'])
-  assert.deepEqual(DEFAULT_ENGINES, ['bing', 'bing-cn', 'duckduckgo'])
+  // The CN host leads: it answers from both networks, while the international
+  // host is unreachable from mainland China and would cost a full timeout.
+  assert.deepEqual(DEFAULT_ENGINES, ['bing-cn', 'bing', 'duckduckgo'])
   assert.equal(DEFAULT_TIMEOUT_MS, 15000)
   assert.equal(MAX_PAGES_LIMIT, 3)
 })
@@ -244,6 +246,23 @@ test('a same-index engine is not asked at all when its partner answered', async 
   )
   assert.equal(result.sources.length, 2)
   assert.deepEqual(seen, ['www'])
+})
+
+test('the default order asks the CN host first and skips the international one', async () => {
+  const provider = register({})
+  const seen = []
+  const result = await withFetch(
+    async (url) => {
+      const host = String(url).includes('duckduckgo.com') ? 'ddg' : String(url).includes('cn.bing.com') ? 'cn' : 'www'
+      seen.push(host)
+      // DuckDuckGo is unreachable here, as it is from mainland China.
+      if (host === 'ddg') throw new Error('unreachable')
+      return new Response(BING_RSS, { status: 200 })
+    },
+    () => provider.search({ query: 'x' })
+  )
+  assert.equal(result.sources.length, 2)
+  assert.deepEqual(seen, ['cn', 'ddg'])
 })
 
 test('an empty response body is retried once', async () => {

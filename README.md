@@ -62,7 +62,7 @@ its default.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `engines` | `['bing', 'bing-cn', 'duckduckgo']` | Engines asked for every search |
+| `engines` | `['bing-cn', 'bing', 'duckduckgo']` | Engines asked for every search |
 | `timeoutMs` | `15000` | Per-engine request timeout |
 | `userAgent` | a product agent string | `User-Agent` sent to the engines |
 | `maxPages` | `1` | Pages requested per engine, from 1 to 3 |
@@ -93,14 +93,17 @@ web_search({ queries: [...] })
 A search asks every configured index at the same time and interleaves their
 sources by rank, so the list leads with each index's best hit rather than with
 one index's whole page. `bing` and `bing-cn` read the same index and count as
-one, so a second index keeps its weight; the CN host is asked only when the
-international one returns nothing, so a healthy primary host costs no extra
-request. An engine that answers `200` with an empty body is retried once, which
-recovers Bing's intermittent empty answers. Results are deduplicated by URL and
-bounded by the request's `maxResults`, with `truncated` set when the cut came
-from the provider rather than the seam. An engine that fails or parses to
-nothing contributes nothing, and the search fails only when no engine produced
-a source.
+one, so a second index keeps its weight; the international host is asked only
+when the CN host returns nothing, so a healthy primary costs no extra request.
+The CN host leads by default because it answers from both mainland and overseas
+networks, while the international host is unreachable from mainland China and
+would otherwise cost a full request timeout on every search there. An engine
+that answers `200` with an empty body is retried once, which recovers Bing's
+intermittent empty answers. Results are deduplicated by URL and bounded by the
+request's `maxResults`, with `truncated` set when the cut came from the
+provider rather than the seam. An engine that fails or parses to nothing
+contributes nothing, and the search fails only when no engine produced a
+source.
 
 ## Limits
 
@@ -117,6 +120,11 @@ a source.
   configured engine. Nothing else is sent, and no result page is fetched.
 - **No JavaScript, no sign-in.** Only the first result page of each engine is
   read.
+- **DuckDuckGo is unreachable from mainland China**, and the domestic engines
+  are not usable without a key: Baidu returns an empty body, Sogou a
+  verification page, and 360, Quark, and Toutiao either block automated
+  requests or keep their result links inside JavaScript. A search on a
+  mainland network therefore runs on Bing alone, through the `bing-cn` host.
 - **The provider offers no `ready()`**, so it counts as ready for every model
   route; a search that cannot reach any engine fails with `WEB_PROVIDER_ERROR`
   naming each engine's failure.
