@@ -44,7 +44,7 @@
     "dsh": ">=0.2.0 <0.3.0"
   },
   "scripts": {
-    "test": "node --test --test-isolation=none test/index.test.mjs",
+    "test": "node --test test/index.test.mjs",
     "test:live": "node test/live.mjs"
   }
 }

@@ -3,6 +3,9 @@
  *
  * Every network call is stubbed, so `npm test` runs offline. The live
  * smoke test is a separate script (`test/live.mjs`) because it needs network.
+ *
+ * The command is plain `node --test` with no version-gated flag, so it runs on
+ * every Node.js the package claims to support.
  */
 
 import test from 'node:test'
